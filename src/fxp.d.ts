@@ -313,6 +313,15 @@ export type X2jOptions = {
   commentPropName?: false | string;
 
   /**
+   * When `preserveOrder` is also enabled, mark self-closing tags with a
+   * `:#` property in the ordered tree so they can be rebuilt with their
+   * original `<tag/>` syntax. Used by the lossless round-trip API.
+   *
+   * Defaults to `false`
+   */
+  preserveSelfClosing?: boolean;
+
+  /**
    * Control how tag value should be parsed. Called only if tag value is not empty
    * 
    * @param tagName - The name of the tag
@@ -752,3 +761,37 @@ export interface XMLMetaData {
   /** The index, if available, of the character where the XML node ended in the input stream. */
   endIndex?: number;
 }
+
+/**
+ * XMLParser preconfigured for lossless round-trips. Comments, CDATA
+ * sections, inter-tag whitespace/newlines, self-closing syntax, processing
+ * instruction text and the original attribute quoting are all retained.
+ */
+export class LosslessXMLParser extends XMLParser {
+  constructor(options?: Partial<X2jOptions>);
+  parse(xmlData: string | Uint8Array): any[];
+}
+
+/**
+ * Rebuilds XML from the ordered tree produced by {@link LosslessXMLParser}
+ * without reformatting or re-escaping the source text.
+ */
+export class LosslessXMLBuilder {
+  constructor(options?: {
+    attributeNamePrefix?: string;
+    textNodeName?: string;
+    commentPropName?: string;
+    cdataPropName?: string;
+  });
+  build(orderedObj: any[]): string;
+}
+
+/**
+ * Parse XML and build it back in a single call. The returned string
+ * preserves comments, self-closing syntax, whitespace/newlines and
+ * attribute entity references exactly as they appeared in the input.
+ */
+export function losslessRoundTrip(
+  xmlData: string | Uint8Array,
+  options?: Partial<X2jOptions>
+): string;

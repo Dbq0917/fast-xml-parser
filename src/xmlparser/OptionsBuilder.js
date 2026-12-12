@@ -39,6 +39,7 @@ export const defaultOptions = {
   isArray: () => false,
   commentPropName: false,
   unpairedTags: [],
+  preserveSelfClosing: false, // mark self-closing tags with ":#" in preserveOrder output
   processEntities: true,
   htmlEntities: false,
   entityDecoder: null,

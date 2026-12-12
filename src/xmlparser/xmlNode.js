@@ -26,6 +26,15 @@ export default class XmlNode {
     } else {
       this.child.push({ [node.tagname]: node.child });
     }
+    if (node.selfClosing) {
+      this.child[this.child.length - 1][":#"] = true;
+      if (node.selfClosingGap) {
+        this.child[this.child.length - 1][":#"] = node.selfClosingGap;
+      }
+    }
+    if (node[":?"] !== undefined) {
+      this.child[this.child.length - 1][":?"] = node[":?"];
+    }
     // if requested, add the startIndex
     this.addStartIndex(startIndex);
   }

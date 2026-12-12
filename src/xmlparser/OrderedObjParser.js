@@ -11,6 +11,19 @@ import { ExpressionSet } from 'path-expression-matcher';
 import { EntityDecoder, XML, CURRENCY, COMMON_HTML, ENTITY_ACTION } from '@nodable/entities';
 import { isUnsafe, HTML as HTML_CONTEXT, XML as XML_CONTEXT } from "is-unsafe"
 
+/**
+ * Symbol key holding the list of single-quoted attribute names on an
+ * attribute map. Non-enumerable on purpose so matchers, callbacks and
+ * generic builders never observe it; only the lossless builder reads it.
+ */
+export const SINGLE_QUOTED_ATTRS = Symbol("singleQuotedAttrs");
+
+/**
+ * Symbol key holding the names of valueless (boolean) attributes on an
+ * attribute map. Non-enumerable so only the lossless builder reads it.
+ */
+export const BOOLEAN_ATTRS = Symbol("booleanAttrs");
+
 
 // const regx =
 //   '<((!\\[CDATA\\[([\\s\\S]*?)(]]>))|((NAME:)?(NAME))([^>]*)>|((\\/)(NAME)\\s*>))([^<]*)'
@@ -214,6 +227,8 @@ function buildAttributesMap(attrStr, jPath, tagName, force = false) {
     const matches = getAllMatches(attrStr, attrsRegx);
     const len = matches.length; //don't make it inline
     const attrs = {};
+    const singleQuotedAttrs = (options.preserveOrder && options.preserveSelfClosing) ? [] : null;
+    const booleanAttrs = (options.preserveOrder && options.preserveSelfClosing) ? [] : null;
 
     // Pre-process values once: trim + entity replacement
     // Reused in both matcher update and second pass
@@ -271,9 +286,11 @@ function buildAttributesMap(attrStr, jPath, tagName, force = false) {
           } else {
             attrs[aName] = parseValue(oldVal, options.parseAttributeValue, options.numberParseOptions);
           }
+          if (singleQuotedAttrs && matches[i][4] !== undefined) singleQuotedAttrs.push(aName);
           hasAttrs = true;
         } else if (options.allowBooleanAttributes) {
           attrs[aName] = true;
+          if (booleanAttrs) booleanAttrs.push(aName);
           hasAttrs = true;
         }
       }
@@ -286,6 +303,8 @@ function buildAttributesMap(attrStr, jPath, tagName, force = false) {
       attrCollection[options.attributesGroupName] = attrs;
       return attrCollection;
     }
+    if (singleQuotedAttrs && singleQuotedAttrs.length) attrs[SINGLE_QUOTED_ATTRS] = singleQuotedAttrs;
+    if (booleanAttrs && booleanAttrs.length) attrs[BOOLEAN_ATTRS] = booleanAttrs;
     return attrs;
   }
 }
@@ -363,7 +382,9 @@ const parseXml = function (xmlData) {
         let tagData = readTagExp(xmlData, i, false, "?>");
         if (!tagData) throw new Error("Pi Tag is not closed.");
 
-        textData = this.saveTextToParentTag(textData, currentNode, this.readonlyMatcher);
+        if (currentNode.tagname !== '!xml' || options.preserveOrder) {
+          textData = this.saveTextToParentTag(textData, currentNode, this.readonlyMatcher);
+        }
         const attsMap = this.buildAttributesMap(tagData.tagExp, this.matcher, tagData.tagName, true);
         if (attsMap) {
           const ver = attsMap[this.options.attributeNamePrefix + "version"];
@@ -379,6 +400,10 @@ const parseXml = function (xmlData) {
 
           if (tagData.tagName !== tagData.tagExp && tagData.attrExpPresent && options.ignoreAttributes !== true) {
             childNode[":@"] = attsMap
+          }
+          if (options.preserveOrder && options.preserveSelfClosing) {
+            const piTail = readPiRawData(tagData.tagExp);
+            if (piTail) childNode[":?"] = piTail;
           }
           const startIndex = options.captureMetaData ? getOriginalIndex(i, crlfPositions) : i;
           this.addChild(currentNode, childNode, this.readonlyMatcher, startIndex);
@@ -398,7 +423,9 @@ const parseXml = function (xmlData) {
         if (options.commentPropName) {
           const comment = xmlData.substring(i + 4, endIndex - 2);
 
-          textData = this.saveTextToParentTag(textData, currentNode, this.readonlyMatcher);
+          if (currentNode.tagname !== '!xml' || options.preserveOrder) {
+            textData = this.saveTextToParentTag(textData, currentNode, this.readonlyMatcher);
+          }
 
           currentNode.add(options.commentPropName, [{ [options.textNodeName]: comment }]);
         }
@@ -415,7 +442,9 @@ const parseXml = function (xmlData) {
         const closeIndex = findClosingIndex(xmlData, "]]>", i, "CDATA is not closed.") - 2;
         const tagExp = xmlData.substring(i + 9, closeIndex);
 
-        textData = this.saveTextToParentTag(textData, currentNode, this.readonlyMatcher);
+        if (currentNode.tagname !== '!xml' || options.preserveOrder) {
+          textData = this.saveTextToParentTag(textData, currentNode, this.readonlyMatcher);
+        }
 
         let val = this.parseTextData(tagExp, currentNode.tagname, this.readonlyMatcher, true, false, true, true);
         if (val == undefined) val = "";
@@ -457,8 +486,7 @@ const parseXml = function (xmlData) {
 
         //save text as child node
         if (currentNode && textData) {
-          if (currentNode.tagname !== '!xml') {
-            //when nested tag is found
+          if (currentNode.tagname !== '!xml' || options.preserveOrder) {
             textData = this.saveTextToParentTag(textData, currentNode, this.readonlyMatcher, false);
           }
         }
@@ -473,8 +501,14 @@ const parseXml = function (xmlData) {
         // Clean up self-closing syntax BEFORE processing attributes
         // This is where tagExp gets the trailing / removed
         let isSelfClosing = false;
+        let selfClosingGap = "";
         if (tagExp.length > 0 && tagExp.lastIndexOf("/") === tagExp.length - 1) {
           isSelfClosing = true;
+          if (options.preserveOrder && options.preserveSelfClosing) {
+            let scan = closeIndex - 1;
+            while (scan > i && /\s/.test(xmlData[scan - 1])) scan--;
+            if (scan < closeIndex - 1) selfClosingGap = xmlData.substring(scan, closeIndex - 1);
+          }
           if (tagName[tagName.length - 1] === "/") {
             tagName = tagName.substr(0, tagName.length - 1);
             tagExp = tagName;
@@ -564,6 +598,10 @@ const parseXml = function (xmlData) {
             if (prefixedAttrs) {
               childNode[":@"] = prefixedAttrs;
             }
+            if (options.preserveOrder && options.preserveSelfClosing) {
+              childNode.selfClosing = true;
+              if (selfClosingGap) childNode.selfClosingGap = selfClosingGap;
+            }
             this.addChild(currentNode, childNode, this.readonlyMatcher, startIndex);
 
             if (options.captureMetaData) {
@@ -609,6 +647,9 @@ const parseXml = function (xmlData) {
     } else {
       textData += xmlData[i];
     }
+  }
+  if (options.preserveOrder && textData) {
+    this.saveTextToParentTag(textData, xmlObj, this.readonlyMatcher);
   }
   return xmlObj.child;
 }
@@ -759,6 +800,41 @@ function findClosingChar(xmlData, char, i, errMsg) {
   const closingIndex = xmlData.indexOf(char, i);
   if (closingIndex === -1) throw new Error(errMsg);
   return closingIndex; // no offset needed
+}
+
+/**
+ * Return the raw free-text portion of a processing instruction body,
+ * i.e. whatever follows the name="value" style pairs. Whitespace separating
+ * attributes from the free text is intentionally dropped (it is re-added
+ * while building), internal spacing of the free text is preserved.
+ */
+function readPiRawData(piBody) {
+  if (piBody.charAt(0) === "?") return "";
+  let index = 0;
+  const len = piBody.length;
+  while (index < len) {
+    const code = piBody.charCodeAt(index);
+    if (code === 32 || code === 9 || code === 10 || code === 13) {
+      index++;
+      continue;
+    }
+    const nameStart = index;
+    while (index < len && /[^\s=]/.test(piBody[index])) index++;
+    let cursor = index;
+    while (cursor < len && (piBody[cursor] === " " || piBody[cursor] === "\t")) cursor++;
+    if (piBody[cursor] === "=") {
+      cursor++;
+      while (cursor < len && (piBody[cursor] === " " || piBody[cursor] === "\t")) cursor++;
+      const quote = piBody[cursor];
+      if (quote === '"' || quote === "'") {
+        const endQuote = piBody.indexOf(quote, cursor + 1);
+        index = endQuote === -1 ? len : endQuote + 1;
+        continue;
+      }
+    }
+    return piBody.substring(nameStart).trim();
+  }
+  return "";
 }
 
 function readTagExp(xmlData, i, removeNSPrefix, closingChar = ">") {

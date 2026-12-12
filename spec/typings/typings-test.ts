@@ -2,6 +2,9 @@ import {
     XMLParser,
     XMLBuilder,
     XMLValidator,
+    LosslessXMLParser,
+    LosslessXMLBuilder,
+    losslessRoundTrip,
     type EntityDecoderOptions,
     type X2jOptions,
     type XmlBuilderOptions,
@@ -63,5 +66,13 @@ const validateOpts: validationOptions = {};
 const isValid = XMLValidator.validate(built, validateOpts);
 
 console.log(!!isValid);
+
+const losslessParser = new LosslessXMLParser({ maxNestedTags: 50 });
+const orderedTree: any[] = losslessParser.parse('<root><!-- c --><a/></root>');
+const losslessBuilder = new LosslessXMLBuilder();
+const rebuilt: string = losslessBuilder.build(orderedTree);
+const roundTripped: string = losslessRoundTrip('<root><a/></root>');
+
+console.log(rebuilt.length + roundTripped.length);
 
 
